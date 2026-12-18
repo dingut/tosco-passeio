@@ -175,6 +175,8 @@ fetch('world.json').then(r => r.json()).then(async D => {
     }
   };
   addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  for (const ev of ['touchend', 'click', 'pointerup']) addEventListener(ev, () => { if (!muted) audio.start(); }, { passive: true });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !muted) audio.start(); });
   addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; if (e.key.toLowerCase() === 'e') { if (dlgOpen) advance(); else if (near) talk(near); } if (e.key.startsWith('Arrow') || 'wasd'.includes(e.key.toLowerCase())) { hint.style.opacity = 0; audio.start(); } if (e.key.startsWith('Arrow')) e.preventDefault(); if (e.key === ' ' || e.key === 'Enter') { if (e.target.closest('button')) return; if (dlgOpen) advance(); else if (near) talk(near); else meow(); } });
   addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
   addEventListener('contextmenu', e => e.preventDefault());
@@ -188,10 +190,16 @@ fetch('world.json').then(r => r.json()).then(async D => {
       const f = A.createBiquadFilter(); f.type = filterType; f.frequency.value = freq; f.Q.value = q || 0.7;
       const g = A.createGain(); g.gain.value = 0; s.connect(f).connect(g).connect(master); s.start(); return { g, f };
     }
+    function unlock() { // um som mudo dentro do toque: o iOS e o Android só liberam o áudio assim
+      try { const b = A.createBuffer(1, 1, 22050), s = A.createBufferSource(); s.buffer = b; s.connect(A.destination); s.start(0); } catch (e) {}
+      if (A.state !== 'running') A.resume();
+    }
     const api = {
       start() {
-        if (A) { if (A.state === 'suspended') A.resume(); return; }
+        try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {} // iOS: toca mesmo com a chave do silencioso
+        if (A) { if (A.state !== 'running') { A.resume(); unlock(); } return; }
         try { A = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+        unlock();
         master = A.createGain(); master.connect(A.destination); noise = mkNoise();
         nodes.wind = loop('lowpass', 420); nodes.rain = loop('highpass', 1400); nodes.fount = loop('bandpass', 900, .8);
         api.setMute();
