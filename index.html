@@ -84,6 +84,40 @@ fetch('world.json').then(r => r.json()).then(async D => {
   const sprites = await Promise.all(D.sprites.map(async s => ({ ...s, img: await load(s.src) })));
   const carImgs = await Promise.all(D.cars.map(load));
   const trees = sprites.filter(s => s.sway);
+  function hourNow() {
+    return timeMode === 'dinâmica' ? (gameMin / 60) % 24 : TH[timeMode];
+  }
+
+  // ---------- tree shadows that follow the sun (2026-12-19) ----------
+  // every opaque pixel of a tree is thrown onto the ground along the sun: morning to the left, noon short, afternoon to the right,
+  // sunset long; same 2-px rule as the old baked shadow. Rebuilt only when the sun has moved a little (every ~6 game minutes).
+  const SHADOW = [.55, .52, .72];
+  const treePx = trees.map(tr => { const c = document.createElement('canvas'); c.width = tr.img.width; c.height = tr.img.height; const g = c.getContext('2d'); g.drawImage(tr.img, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data, out = [];
+    for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4 + 3] > 8) out.push(tr.x + x, tr.y + y, tr.base);
+    return out; });
+  const shCv = document.createElement('canvas'); shCv.width = W; shCv.height = H; const shG = shCv.getContext('2d'); let shKey = '';
+  function sunAt(h) {
+    const u = Math.max(-1.15, Math.min(1.15, (h - 12.5) / 5.5));      // -1 morning … +1 evening
+    return { sx: u * 1.25 * (1 + .5 * u * u), sy: .42 + .35 * u * u, a: Math.min(1, Math.max(0, (h - 6.3) / 1.2), Math.max(0, (19.2 - h) / 1.1)) };
+  }
+  function buildShadows(sun) {
+    const m = new Uint8Array(W * H);
+    for (const P of treePx) for (let i = 0; i < P.length; i += 3) { const x = P[i], y = P[i + 1], by = P[i + 2], h = by - y;
+      const xi = Math.round(x + h * sun.sx), yi = Math.round(by + h * sun.sy);
+      if (yi >= 0 && yi < H) { if (xi >= 0 && xi < W) m[yi * W + xi] = 1; if (xi + 1 >= 0 && xi + 1 < W) m[yi * W + xi + 1] = 1; } }
+    const img = shG.createImageData(W, H), d = img.data;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const k = y * W + x;
+      const on = m[k] || (y > 0 && y < H - 1 && m[k - W] && m[k + W]) || (x > 0 && x < W - 1 && m[k - 1] && m[k + 1]);
+      d[k * 4] = on ? SHADOW[0] * 255 : 255; d[k * 4 + 1] = on ? SHADOW[1] * 255 : 255; d[k * 4 + 2] = on ? SHADOW[2] * 255 : 255; d[k * 4 + 3] = 255; }
+    shG.putImageData(img, 0, 0);
+  }
+  function drawShadows() {
+    const sun = sunAt(hourNow()); if (sun.a <= 0) return;
+    const key = Math.round(sun.sx * 40) + ',' + Math.round(sun.sy * 40); if (key !== shKey) { shKey = key; buildShadows(sun); }
+    ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = sun.a * (1 - WX.cloud * .55); ctx.drawImage(shCv, 0, 0);
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  }
   const CC = { ...D.cc, E: [255, 255, 255] };
   const LEAF = D.leaf;
 
@@ -377,13 +411,14 @@ fetch('world.json').then(r => r.json()).then(async D => {
 
   // sun shafts strip
   const PP = 120, shaft = document.createElement('canvas'); shaft.width = W + PP; shaft.height = H;
-  { const g = shaft.getContext('2d'), id = g.createImageData(shaft.width, H), B = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  { const g = shaft.getContext('2d'), id = g.createImageData(shaft.width, H);
     for (let y = 0; y < H; y++) for (let x = 0; x < shaft.width; x++) {
-      let a = Math.pow(Math.sin((x - y * .56) / PP * Math.PI * 2) * .5 + .5, 6) * .13; a = Math.round((a + (B[(y % 4) * 4 + x % 4] / 16 - .5) * .03) * 14) / 14;
+      // fully smooth (2026-12-19): no checker dither, no steps
+      const a = Math.pow(Math.sin((x - y * .56) / PP * Math.PI * 2) * .5 + .5, 6) * .13;
       const i = (y * shaft.width + x) * 4; id.data[i] = 255; id.data[i + 1] = 226; id.data[i + 2] = 170; id.data[i + 3] = Math.max(0, a) * 255;
     } g.putImageData(id, 0, 0); }
 
-  // ---------- cloud shadows (2026-12-18, opção C): soft lilac edges in 5 tones, warm sunlight between clouds ----------
+  // ---------- cloud shadows (2026-12-18, opção C): soft lilac edges (fully smooth since 2026-12-19), warm sunlight between clouds ----------
   const cloudField = seed => {          // periodic noise (tiles horizontally while it drifts)
     let s0 = seed; const rnd = () => (s0 = (s0 * 16807) % 2147483647) / 2147483647;
     const g1 = [], g2 = [], g3 = []; for (let i = 0; i < 80; i++) g1.push(rnd()); for (let i = 0; i < 320; i++) g2.push(rnd()); for (let i = 0; i < 1280; i++) g3.push(rnd());
@@ -398,14 +433,14 @@ fetch('world.json').then(r => r.json()).then(async D => {
   function cloudTex(field, th) {        // multiply layer: white = no shadow
     const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'), id = g.createImageData(W, H), SH = [138, 136, 196];
     for (let k = 0; k < W * H; k++) {
-      const a = Math.round(sm01((field[k] - th + .05) / .16) * 5) / 5 * .85, i = k * 4;
+      const a = sm01((field[k] - th + .05) / .16) * .85, i = k * 4;   // fully smooth (2026-12-19)
       id.data[i] = 255 - a * (255 - SH[0]); id.data[i + 1] = 255 - a * (255 - SH[1]); id.data[i + 2] = 255 - a * (255 - SH[2]); id.data[i + 3] = 255;
     }
     g.putImageData(id, 0, 0); return c;
   }
   function sunTex(field) {               // soft-light layer: warm patches in the gaps of the thin clouds
     const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'), id = g.createImageData(W, H);
-    for (let k = 0; k < W * H; k++) { const i = k * 4; id.data[i] = 255; id.data[i + 1] = 206; id.data[i + 2] = 140; id.data[i + 3] = Math.round(sm01((.5 - field[k]) / .2) * 4) / 4 * 255; }
+    for (let k = 0; k < W * H; k++) { const i = k * 4; id.data[i] = 255; id.data[i + 1] = 206; id.data[i + 2] = 140; id.data[i + 3] = sm01((.5 - field[k]) / .2) * 255; }   // fully smooth (2026-12-19)
     g.putImageData(id, 0, 0); return c;
   }
   const fieldA = cloudField(77), fieldB = cloudField(78);
@@ -416,7 +451,7 @@ fetch('world.json').then(r => r.json()).then(async D => {
     [0, [62, 72, 140], 1, 1, 0, .6], [5.5, [62, 72, 140], 1, 1, 0, .6], [7, [255, 226, 214], .45, 0, .7, 1.7], [11, [255, 255, 255], 0, 0, 1, 1],
     [16, [255, 255, 255], 0, 0, 1, 1], [17.6, [255, 190, 140], .55, .1, 1.5, 1], [19.1, [150, 110, 170], .85, .75, .2, .9], [20.4, [62, 72, 140], 1, 1, 0, .6], [24, [62, 72, 140], 1, 1, 0, .6]];
   function tod() {
-    const h = timeMode === 'dinâmica' ? (gameMin / 60) % 24 : TH[timeMode];
+    const h = hourNow();
     let i = 0; while (KEYS[i + 1][0] <= h) i++;
     const a = KEYS[i], b = KEYS[i + 1], k = (h - a[0]) / (b[0] - a[0]), L = (p, q) => p + (q - p) * k;
     const amt = L(a[2], b[2]), tint = a[1].map((v, j) => L(v, b[1][j]));
@@ -584,7 +619,7 @@ fetch('world.json').then(r => r.json()).then(async D => {
     { const T2 = T, key = (T2.lights > .5 ? 'n' : 'd') + weatherName(); if (key !== wKey) { wKey = key; drawIcon(document.getElementById('wicon'), T2.lights > .5 && WX.rain < .5 && WX.wind < .7 ? (WX.cloud > .55 ? ICO.cloud : ICO.moon) : ICO[{ sol: 'sun', nublado: 'cloud', vento: 'wind', chuva: 'rain' }[weatherName()]]); } }
     if (dlgOpen && typed < lines[li][1].length) { typed = Math.min(lines[li][1].length, typed + dt * 45); dtext.textContent = lines[li][1].slice(0, Math.floor(typed)); }
     if (toastT > 0) { toastT -= dt; if (toastT <= 0) toastEl.style.display = 'none'; }
-    { const h = timeMode === 'dinâmica' ? (gameMin / 60) % 24 : TH[timeMode], hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
+    { const h = hourNow(), hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
       const txt = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ${weatherName()}`; if (clockEl.textContent !== txt) clockEl.textContent = txt; }
     flockTimer -= dt; if (flockTimer <= 0) { flockTimer = rand(6, 14); if (pigeons.length < 14) { const s = pick(D.pigeons); if (Math.hypot(s[0] - cat.x, s[1] - cat.y) > 60) flock(s, true); } }
 
@@ -610,6 +645,7 @@ fetch('world.json').then(r => r.json()).then(async D => {
     // ================= DRAW =================
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
     ctx.drawImage(bg, 0, 0);
+    drawShadows();
     water(reduce ? 0 : t, rain);
     const order = [];
     for (const s of sprites) order.push({ k: s.base, s });
