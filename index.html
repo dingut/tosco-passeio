@@ -220,7 +220,7 @@ fetch('world.json').then(r => r.json()).then(async D => {
 
   // ================= AUDIO (all synthesized, no files) =================
   const audio = (() => {
-    let A = null, master, noise, nodes = {}, musicT = 0, beat = 0;
+    let A = null, master, noise, nodes = {}, trilha = null;
     function mkNoise() { const b = A.createBuffer(1, A.sampleRate * 2, A.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; return b; }
     function loop(filterType, freq, q) {
       const s = A.createBufferSource(); s.buffer = noise; s.loop = true;
@@ -239,7 +239,7 @@ fetch('world.json').then(r => r.json()).then(async D => {
         unlock();
         master = A.createGain(); master.connect(A.destination); noise = mkNoise();
         nodes.wind = loop('lowpass', 420); nodes.rain = loop('highpass', 1400); nodes.fount = loop('bandpass', 900, .8);
-        api.setMute();
+        trilha = fragmentos(); api.setMute();
       },
       setMute() { if (A) master.gain.setTargetAtTime(muted ? 0 : 0.9, A.currentTime, .05); },
       weather() { if (!A) return; const t = A.currentTime; nodes.wind.g.gain.setTargetAtTime(.03 + WX.wind * .11, t, .5); nodes.rain.g.gain.setTargetAtTime(WX.rain * .12, t, .5); },
@@ -248,7 +248,7 @@ fetch('world.json').then(r => r.json()).then(async D => {
         const d = Math.hypot(cat.x - D.fountain[0], (cat.y - D.fountain[1]) * 1.3);
         nodes.fount.g.gain.setTargetAtTime(Math.max(0, 1 - d / 150) * .09, A.currentTime, .2);
         nodes.wind.f.frequency.setTargetAtTime(380 + Math.sin(A.currentTime * .3) * 140 + WX.wind * 220, A.currentTime, .5); api.weather();
-        musicT -= dt; if (musicT <= 0) { musicT = night ? .9 : .7; music(night); }
+        trilha.tick(night);
       },
       tone(type, f0, f1, dur, vol, filt) {
         if (!A || muted) return; const t = A.currentTime, o = A.createOscillator(), g = A.createGain(); o.type = type;
@@ -274,12 +274,76 @@ fetch('world.json').then(r => r.json()).then(async D => {
         o.connect(f); o2.connect(f); f.connect(g).connect(master); o.start(t); o2.start(t); o.stop(t + .65); o2.stop(t + .65);
       },
     };
-    const DAY = [261.6, 293.7, 329.6, 392, 440, 523.3, 587.3], NIGHT = [220, 261.6, 293.7, 329.6, 392, 440];
-    function music(night) {
-      beat++;
-      const sc = night ? NIGHT : DAY;
-      if (beat % 16 === 1) for (const m of night ? [1, 1.5] : [1, 1.25, 1.5]) api.tone('sine', sc[0] / 2 * m, 0, 3.2, .018);
-      if (Math.random() < (night ? .4 : .55)) api.tone('triangle', pick(sc) * (Math.random() < .25 ? 2 : 1), 0, 1.3, .03, 2200);
+    // Trilha "Fragmentos" (2026-12-19): 4/4 a 54 bpm, piano de feltro com acordes dedilhados em Ré maior;
+    // a melodia vem e vai (lembranças), um filtro lento embaça e clareia, fita gasta, sino distante. À noite, mais abafada.
+    const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
+    function fragmentos() {
+      const BEAT = 60 / 54, BAR = BEAT * 4;
+      const out = A.createGain(); out.gain.value = .45;
+      const warm = A.createBiquadFilter(); warm.type = 'lowpass'; warm.frequency.value = 3000; warm.Q.value = .4;
+      out.connect(warm).connect(master);
+      const nevoa = A.createBiquadFilter(); nevoa.type = 'lowpass'; nevoa.frequency.value = 1700; // respira devagar: nítido e embaçado
+      const nl = A.createOscillator(), nlg = A.createGain(); nl.frequency.value = 1 / 23; nlg.gain.value = 700; nl.connect(nlg).connect(nevoa.frequency); nl.start();
+      nevoa.connect(out);
+      const rev = A.createConvolver(), revG = A.createGain(); revG.gain.value = .55;
+      { const n = A.sampleRate * 5, ir = A.createBuffer(2, n, A.sampleRate);
+        for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3); }
+        rev.buffer = ir; }
+      rev.connect(revG).connect(out);
+      const dl = A.createDelay(3), fb = A.createGain(), dlf = A.createBiquadFilter(), dlG = A.createGain();
+      dl.delayTime.value = BEAT * 1.5; fb.gain.value = .38; dlf.type = 'lowpass'; dlf.frequency.value = 1400; dlG.gain.value = .3;
+      dl.connect(dlf).connect(fb).connect(dl); dlf.connect(dlG).connect(rev); dlf.connect(out);
+      const dry = A.createGain(); dry.connect(nevoa); dry.connect(rev);
+      const toEcho = A.createGain(); toEcho.connect(dl);
+      const lfo = A.createOscillator(), wow = A.createGain(); lfo.frequency.value = .35; wow.gain.value = 5; lfo.connect(wow); lfo.start(); // fita gasta
+      const hiss = A.createBufferSource(); hiss.buffer = noise; hiss.loop = true;
+      const hf = A.createBiquadFilter(); hf.type = 'lowpass'; hf.frequency.value = 2500;
+      const hg = A.createGain(); hg.gain.value = .004; hiss.connect(hf).connect(hg).connect(out); hiss.start();
+      function piano(t, m, vol, dur, echo) { // piano de feltro: ataque macio, abafado, com o martelo
+        const f = mtof(m), g = A.createGain(), lp = A.createBiquadFilter(); lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(Math.min(2600, f * 4), t); lp.frequency.exponentialRampToValueAtTime(Math.max(200, f * 1.2), t + dur);
+        g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + .025); g.gain.exponentialRampToValueAtTime(vol * .35, t + .4); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+        const o1 = A.createOscillator(); o1.type = 'triangle'; o1.frequency.value = f;
+        const o2 = A.createOscillator(); o2.type = 'sine'; o2.frequency.value = f; o2.detune.value = 6;
+        for (const o of [o1, o2]) { wow.connect(o.detune); o.connect(lp); o.start(t); o.stop(t + dur + .1); }
+        lp.connect(g).connect(dry); if (echo) g.connect(toEcho);
+        const s = A.createBufferSource(); s.buffer = noise; const sf = A.createBiquadFilter(); sf.type = 'bandpass'; sf.frequency.value = 400;
+        const sg = A.createGain(); sg.gain.setValueAtTime(vol * .25, t); sg.gain.exponentialRampToValueAtTime(.0001, t + .05);
+        s.connect(sf).connect(sg).connect(dry); s.start(t, Math.random(), .08);
+      }
+      function sino(t, m) { // sino distante, muito baixo
+        const f = mtof(m), g = A.createGain(); g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.018, t + .01); g.gain.exponentialRampToValueAtTime(.0001, t + 4);
+        for (const [r, v] of [[1, 1], [2.76, .3], [5.4, .1]]) { const o = A.createOscillator(), og = A.createGain(); o.frequency.value = f * r; og.gain.value = v; o.connect(og).connect(g); o.start(t); o.stop(t + 4.1); }
+        g.connect(toEcho); g.connect(rev);
+      }
+      const C = { // [baixo, notas do acorde]
+        G7M: [43, [55, 59, 62, 66]], Fsm7: [42, [54, 57, 61, 64]], Em9: [40, [55, 59, 62, 66]], A7s: [45, [55, 57, 62, 64]],
+        Bm7: [35, [54, 57, 59, 62]], Gm6: [43, [55, 58, 62, 64]], D7M: [38, [54, 57, 61, 62]],
+      };
+      const H = ['G7M', 'Fsm7', 'Em9', 'A7s', 'G7M', 'Bm7', 'Gm6', 'D7M'];
+      const M = [ // melodia por compasso: [tempo, nota, duração em tempos]
+        [[1, 74, 1], [2, 78, 1], [3, 76, 1]], [[0, 73, 3]], [[1, 71, 1], [2, 74, 1], [3, 78, 1]], [[0, 76, 3]],
+        [[0, 79, 2], [2, 78, 1], [3, 74, 1]], [[0, 73, 2], [2, 71, 2]], [[0, 70, 2], [2, 69, 2]], [[0, 69, 4]],
+      ];
+      const PENTA = [74, 76, 78, 81, 83, 86];
+      let n = 0, prox = 0, vezes = 0, lembra = true;
+      function compasso(i, t) {
+        const [b, notas] = C[H[i]];
+        if (i === 0) { vezes++; lembra = vezes === 1 || Math.random() < .7; } // em algumas voltas a melodia não vem
+        piano(t, b, .08, BAR * 1.2, false); piano(t + BEAT * 2, b + 12, .03, BAR * .8, false);
+        notas.forEach((m, k) => piano(t + .07 * k + Math.random() * .02, m, .035, BAR * 1.1, false)); // acorde dedilhado
+        if (Math.random() < .5) notas.slice(2).forEach((m, k) => piano(t + BEAT * 2.5 + .06 * k, m, .02, BAR * .7, false));
+        if (lembra && Math.random() < .8) for (const [pos, m, dur] of M[i]) piano(t + pos * BEAT + (Math.random() - .5) * .04, m, .06, Math.max(2.5, dur * BEAT * 1.8), true);
+        if (Math.random() < .2) sino(t + BEAT * (1 + Math.floor(Math.random() * 3)), PENTA[Math.floor(Math.random() * PENTA.length)] + 12);
+      }
+      return {
+        tick(night) {
+          const now = A.currentTime;
+          warm.frequency.setTargetAtTime(night ? 1800 : 3000, now, 2);
+          if (prox < now) { prox = now + .15; n -= n % H.length; } // começo, volta do mudo ou da aba escondida: recomeça a frase
+          while (prox < now + .4) { compasso(n % H.length, prox); prox += BAR; n++; }
+        },
+      };
     }
     return api;
   })();
