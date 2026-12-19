@@ -59,6 +59,16 @@ const store = { get(k, d) { try { const v = localStorage.getItem('tosco_' + k); 
 
 // ---------- display: world drawn 1:1 offscreen, camera scales a crop up ----------
 const cv = document.getElementById('c'), out = cv.getContext('2d');
+// TEMPORÁRIO (2026-12-19): botões para comparar a cor no celular; sai quando o Gabriel escolher
+let NEV = 1;
+{ const NIV = [['Agora', 1, 1, 1], ['A', 1.2, 1.04, 1], ['B', 1.35, 1.08, 1], ['C', 1.35, 1.08, .5]];
+  const bar = document.createElement('div'); bar.style.cssText = 'position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:50;display:flex;gap:2px;padding:3px;background:rgba(28,20,24,.88);border-radius:9px;font:600 13px system-ui,sans-serif';
+  const bs = NIV.map(([nome, sat, con, nev], i) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = nome;
+    b.style.cssText = 'all:unset;cursor:pointer;padding:8px 13px;border-radius:6px;color:#d9cfc8;white-space:nowrap';
+    b.onclick = e => { e.stopPropagation(); cv.style.filter = sat === 1 ? '' : `saturate(${sat}) contrast(${con})`; NEV = nev; bs.forEach((x, j) => { x.style.background = j === i ? '#efe6dc' : ''; x.style.color = j === i ? '#1c1418' : '#d9cfc8'; }); };
+    ['pointerdown', 'touchstart'].forEach(ev => b.addEventListener(ev, e => e.stopPropagation()));
+    bar.appendChild(b); return b; });
+  bs[0].style.background = '#efe6dc'; bs[0].style.color = '#1c1418'; document.body.appendChild(bar); }
 let off, ctx, W = 480, H = 600, VW = 180, VH = 390, SC = 2, camX = 0, camY = 0;
 function fit() {
   const dpr = Math.min(devicePixelRatio || 1, 2), w = innerWidth, h = innerHeight;
@@ -706,7 +716,7 @@ fetch('world.json').then(r => r.json()).then(async D => {
       for (let i = splashes.length - 1; i >= 0; i--) { const s = splashes[i]; s.t += dt; if (s.t > .15) { splashes.splice(i, 1); continue; } ctx.fillRect(Math.round(s.x) - 1, Math.round(s.y), 1, 1); ctx.fillRect(Math.round(s.x) + 1, Math.round(s.y), 1, 1); }
     } else drops.length = 0;
     // mist + sun shafts
-    const fogA = Math.min(1, T.fog * (1 + WX.rain * .5 + WX.cloud * .25)), fx = Math.floor((reduce ? 0 : t) * (2.5 + WX.wind * 8)) % W;
+    const fogA = Math.min(1, T.fog * NEV * (1 + WX.rain * .5 + WX.cloud * .25)), fx = Math.floor((reduce ? 0 : t) * (2.5 + WX.wind * 8)) % W;
     ctx.globalAlpha = fogA; ctx.drawImage(fog, -fx, 0); ctx.drawImage(fog, W - fx, 0);
     const sh = T.shafts * Math.max(0, 1 - WX.cloud * 1.15);
     if (sh > .02) { ctx.globalAlpha = Math.min(1, sh); ctx.drawImage(shaft, -(Math.floor((reduce ? 0 : t) * 3) % PP), 0); }
